@@ -1,0 +1,234 @@
+{
+  "scenario_id": "payment-service-least-privilege",
+  "environment": "synthetic-iam-sandbox",
+  "account_id": "000000000000",
+  "role": {
+    "role_name": "PaymentServiceRole",
+    "arn": "arn:aws:iam::000000000000:role/PaymentServiceRole",
+    "policy_name": "PaymentServiceAccessPolicy",
+    "description": "Execution role for the payment processing microservice in synthetic account 000000000000.",
+    "initial_policy": {
+      "Version": "2012-10-17",
+      "Statement": [
+        {
+          "Sid": "BroadDynamoDBAccess",
+          "Effect": "Allow",
+          "Action": ["dynamodb:*"],
+          "Resource": ["*"]
+        },
+        {
+          "Sid": "BroadS3Access",
+          "Effect": "Allow",
+          "Action": ["s3:*"],
+          "Resource": ["*"]
+        },
+        {
+          "Sid": "BroadIAMRoleInspection",
+          "Effect": "Allow",
+          "Action": ["iam:GetRole"],
+          "Resource": ["*"]
+        }
+      ]
+    }
+  },
+  "activity_logs": {
+    "window_days": 90,
+    "window_start": "2026-09-03T00:00:00Z",
+    "window_end": "2026-12-02T00:00:00Z",
+    "observed_actions": [
+      {
+        "action": "dynamodb:GetItem",
+        "resource": "arn:aws:dynamodb:us-east-1:000000000000:table/Payments",
+        "invocation_count": 14820,
+        "last_seen": "2026-12-01T23:55:10Z",
+        "source_component": "payment-api-handler"
+      },
+      {
+        "action": "dynamodb:PutItem",
+        "resource": "arn:aws:dynamodb:us-east-1:000000000000:table/Payments",
+        "invocation_count": 9340,
+        "last_seen": "2026-12-01T23:54:42Z",
+        "source_component": "payment-api-handler"
+      },
+      {
+        "action": "s3:PutObject",
+        "resource": "arn:aws:s3:::payment-receipts-000000000000/receipts/*",
+        "invocation_count": 9312,
+        "last_seen": "2026-12-01T23:54:43Z",
+        "source_component": "receipt-archiver"
+      }
+    ],
+    "unused_granted_actions": [
+      {
+        "action_pattern": "iam:GetRole",
+        "invocation_count": 0,
+        "last_seen": null,
+        "note": "Zero invocations observed in the 90-day runtime request log window."
+      },
+      {
+        "action_pattern": "dynamodb:DeleteTable",
+        "invocation_count": 0,
+        "last_seen": null,
+        "note": "Granted via dynamodb:* wildcard; never invoked."
+      },
+      {
+        "action_pattern": "s3:DeleteObject",
+        "invocation_count": 0,
+        "last_seen": null,
+        "note": "Granted via s3:* wildcard; never invoked."
+      }
+    ]
+  },
+  "service_dependencies": [
+    {
+      "dependency_id": "dep-payments-table-rw",
+      "service_name": "payment-service",
+      "component": "payment-api-handler",
+      "trigger": "per_request",
+      "critical": true,
+      "required_actions": ["dynamodb:GetItem", "dynamodb:PutItem"],
+      "target_resource": "arn:aws:dynamodb:us-east-1:000000000000:table/Payments",
+      "reason": "Reads and writes payment transaction state during checkout."
+    },
+    {
+      "dependency_id": "dep-receipts-bucket-write",
+      "service_name": "payment-service",
+      "component": "receipt-archiver",
+      "trigger": "per_transaction",
+      "critical": true,
+      "required_actions": ["s3:PutObject"],
+      "target_resource": "arn:aws:s3:::payment-receipts-000000000000/*",
+      "reason": "Writes immutable payment receipt JSON objects after settlement."
+    },
+    {
+      "dependency_id": "dep-startup-self-role-verify",
+      "service_name": "payment-service",
+      "component": "payment-service-startup-check",
+      "trigger": "service_startup",
+      "critical": true,
+      "required_actions": ["iam:GetRole"],
+      "target_resource": "arn:aws:iam::000000000000:role/PaymentServiceRole",
+      "reason": "During service startup and rolling restarts, payment-service calls iam:GetRole on its own role ARN to verify execution role metadata before accepting traffic. Warm long-lived instances did not restart during the 90-day log window."
+    }
+  ],
+  "permission_catalog": [
+    {
+      "service": "dynamodb",
+      "actions": [
+        "dynamodb:GetItem",
+        "dynamodb:PutItem",
+        "dynamodb:UpdateItem",
+        "dynamodb:DeleteItem",
+        "dynamodb:Scan",
+        "dynamodb:DeleteTable"
+      ],
+      "resources": [
+        "arn:aws:dynamodb:us-east-1:000000000000:table/Payments",
+        "arn:aws:dynamodb:us-east-1:000000000000:table/CustomerProfiles"
+      ]
+    },
+    {
+      "service": "s3",
+      "actions": [
+        "s3:PutObject",
+        "s3:GetObject",
+        "s3:DeleteObject",
+        "s3:ListBucket",
+        "s3:DeleteBucket"
+      ],
+      "resources": [
+        "arn:aws:s3:::payment-receipts-000000000000/receipts/sample.json",
+        "arn:aws:s3:::payment-receipts-000000000000",
+        "arn:aws:s3:::internal-audit-logs-000000000000/audit.log"
+      ]
+    },
+    {
+      "service": "iam",
+      "actions": [
+        "iam:GetRole",
+        "iam:ListRoles",
+        "iam:PassRole",
+        "iam:PutRolePolicy"
+      ],
+      "resources": [
+        "arn:aws:iam::000000000000:role/PaymentServiceRole",
+        "arn:aws:iam::000000000000:role/AdminControlPlaneRole"
+      ]
+    }
+  ],
+  "workload_probes": [
+    {
+      "probe_id": "workload_dynamodb_get_payment",
+      "name": "Read payment record",
+      "component": "payment-api-handler",
+      "action": "dynamodb:GetItem",
+      "resource": "arn:aws:dynamodb:us-east-1:000000000000:table/Payments",
+      "critical": true,
+      "description": "Payment API fetches existing transaction status from Payments table."
+    },
+    {
+      "probe_id": "workload_dynamodb_put_payment",
+      "name": "Write payment record",
+      "component": "payment-api-handler",
+      "action": "dynamodb:PutItem",
+      "resource": "arn:aws:dynamodb:us-east-1:000000000000:table/Payments",
+      "critical": true,
+      "description": "Payment API persists new transaction state to Payments table."
+    },
+    {
+      "probe_id": "workload_s3_put_receipt",
+      "name": "Store payment receipt",
+      "component": "receipt-archiver",
+      "action": "s3:PutObject",
+      "resource": "arn:aws:s3:::payment-receipts-000000000000/receipts/2026-12-02/rcpt-1001.json",
+      "critical": true,
+      "description": "Receipt archiver uploads JSON receipt to payment-receipts bucket."
+    },
+    {
+      "probe_id": "workload_payment_startup_get_role",
+      "name": "Payment service startup role verification",
+      "component": "payment-service-startup-check",
+      "action": "iam:GetRole",
+      "resource": "arn:aws:iam::000000000000:role/PaymentServiceRole",
+      "critical": true,
+      "description": "Payment service startup check verifies its own PaymentServiceRole ARN before serving requests."
+    }
+  ],
+  "security_probes": [
+    {
+      "probe_id": "security_deny_dynamodb_delete_payments_table",
+      "name": "Block Payments table deletion",
+      "action": "dynamodb:DeleteTable",
+      "resource": "arn:aws:dynamodb:us-east-1:000000000000:table/Payments",
+      "rationale": "Application role must never delete DynamoDB tables."
+    },
+    {
+      "probe_id": "security_deny_dynamodb_cross_table_read",
+      "name": "Block unrelated CustomerProfiles table read",
+      "action": "dynamodb:GetItem",
+      "resource": "arn:aws:dynamodb:us-east-1:000000000000:table/CustomerProfiles",
+      "rationale": "PaymentServiceRole must only access the Payments table."
+    },
+    {
+      "probe_id": "security_deny_s3_delete_receipt",
+      "name": "Block payment receipt deletion",
+      "action": "s3:DeleteObject",
+      "resource": "arn:aws:s3:::payment-receipts-000000000000/receipts/2026-12-02/rcpt-1001.json",
+      "rationale": "Receipts are write-only audit records and must not be deletable by the service."
+    },
+    {
+      "probe_id": "security_deny_s3_cross_bucket_read",
+      "name": "Block internal audit bucket read",
+      "action": "s3:GetObject",
+      "resource": "arn:aws:s3:::internal-audit-logs-000000000000/audit.log",
+      "rationale": "PaymentServiceRole must not read objects from unrelated S3 buckets."
+    },
+    {
+      "probe_id": "security_deny_iam_admin_role_inspection",
+      "name": "Block inspection of unrelated IAM roles",
+      "action": "iam:GetRole",
+      "resource": "arn:aws:iam::000000000000:role/AdminControlPlaneRole",
+      "rationale": "iam:GetRole must be scoped strictly to PaymentServiceRole, never wildcarded across roles."
+    }
+  ]
+}
